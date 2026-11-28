@@ -145,12 +145,23 @@ final class CacheLock
     }
 
     /**
+     * @throws \Infocyph\Runwire\Exception\CancelledException
+     * @throws \LogicException
      * @throws \RuntimeException
      */
-    public static function ensureOwned(LockProviderInterface $locks, LockHandle $handle): void
-    {
+    public static function ensureOwned(
+        LockProviderInterface $locks,
+        LockHandle $handle,
+        ?RunwireExecutionContext $runwire = null,
+    ): void {
+        if ($runwire !== null) {
+            RunwireState::checkpoint($runwire);
+        }
         if (!$locks->refresh($handle, self::LEASE_SECONDS)) {
             throw new RuntimeException('The OTP state lock was lost before mutation.');
+        }
+        if ($runwire !== null) {
+            RunwireState::checkpoint($runwire);
         }
     }
 
@@ -266,8 +277,7 @@ final class CacheLock
                     return $decision['result'];
                 }
 
-                RunwireState::checkpoint($runwire);
-                self::ensureOwned($locks, $handle);
+                self::ensureOwned($locks, $handle, $runwire);
                 $mutated = ($decision['delete'] ?? false)
                     ? $cache->delete($stateKey)
                     : $cache->set($stateKey, $decision['replacement'], $decision['ttl'] ?? null);
@@ -391,8 +401,7 @@ final class CacheLock
                 if ($current !== 0) {
                     throw new RuntimeException('Invalid ' . $stateName . ' reservation in CacheLayer.');
                 }
-                RunwireState::checkpoint($runwire);
-                self::ensureOwned($locks, $handle);
+                self::ensureOwned($locks, $handle, $runwire);
                 $remaining = $expiresAt === null ? $ttl : $expiresAt - time();
                 if ($remaining < 1) {
                     return false;
@@ -472,8 +481,7 @@ final class CacheLock
         string $failure,
         ?RunwireExecutionContext $runwire,
     ): void {
-        RunwireState::checkpoint($runwire);
-        self::ensureOwned($locks, $handle);
+        self::ensureOwned($locks, $handle, $runwire);
         if (!$cache->set($stateKey, $value, $ttl)) {
             throw new RuntimeException($failure);
         }
