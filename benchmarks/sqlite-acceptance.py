@@ -108,7 +108,6 @@ def aggregate(trials, cpus, cores):
                 'warmup_seconds': trials[0]['warmup_seconds'],
                 'allowed_cpus': cpus,
                 'cpu_core_groups': cores,
-                'trial_successful_rpm': rpms,
             },
             'repetitions': len(trials),
             'warmup_operations': trials[0]['warmup_operations_minimum'],
@@ -120,6 +119,7 @@ def aggregate(trials, cpus, cores):
                 'failed_operations': failed,
                 'timeouts': 0,
                 'successful_rpm': round(median, 5),
+                'trial_successful_rpm': rpms,
                 'error_rate': failed / attempted,
                 'latency_ms': {
                     'minimum': latencies[0], 'maximum': latencies[-1],
@@ -160,6 +160,10 @@ def main(args):
             print(f'{phase} {label} trial {len(trials[arm])}: '
                   f'{trial["measurement"]["successful_rpm"]:.2f} RPM', flush=True)
         reports = [aggregate(samples, cpus, cores) for samples in trials]
+        settings = [{k: v for k, v in report['workloads'][0].items() if k != 'result'}
+                    for report in reports]
+        if settings[0] != settings[1]:
+            raise RuntimeError('Paired SQLite workload execution settings differ')
         before, after = [report['workloads'][0]['result'] for report in reports]
         if any({k: v for k, v in report['environment'].items() if k not in ('stable', 'release')}
                != {k: v for k, v in reports[0]['environment'].items() if k not in ('stable', 'release')}
