@@ -73,6 +73,9 @@ final readonly class GenericOtp
         RunwireState::checkpoint($runwire);
         $stateKey = self::stateKey($binding);
         if (($atomic = CacheLock::stateAtomic($this->cache)) !== null) {
+            if ($runwire !== null) {
+                RunwireState::checkpoint($runwire);
+            }
             $atomic->getAndDelete($stateKey);
 
             return true;
@@ -81,8 +84,8 @@ final readonly class GenericOtp
         return CacheLock::synchronized($this->cache, self::lockKey($binding), function (
             LockProviderInterface $locks,
             LockHandle $handle,
-        ) use ($stateKey): bool {
-            CacheLock::ensureOwned($locks, $handle);
+        ) use ($stateKey, $runwire): bool {
+            CacheLock::ensureOwned($locks, $handle, $runwire);
             if (!$this->cache->delete($stateKey)) {
                 throw new RuntimeException('Unable to delete generic OTP state.');
             }

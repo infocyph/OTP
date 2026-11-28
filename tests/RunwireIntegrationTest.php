@@ -458,6 +458,83 @@ final class RunwireIntegrationTest extends TestCase
      * @throws \Infocyph\Runwire\Exception\CancelledException
      * @throws \InvalidArgumentException
      * @throws \LogicException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    #[TestDox('cancellation during capability discovery prevents atomic GenericOtp deletion')]
+    public function testCancellationDuringCapabilityDiscoveryPreventsAtomicDelete(): void
+    {
+        $runtime = RuntimeContext::standalone();
+        $request = RequestContext::create($runtime);
+        $execution = new RunwireExecutionContext($runtime, $request);
+        $atomic = $this->createMock(AtomicCacheInterface::class);
+        $atomic->expects($this->never())->method('getAndDelete');
+
+        $cache = $this->createMockForIntersectionOfInterfaces([
+            AuthenticationStateCacheInterface::class,
+            AtomicCacheProviderInterface::class,
+        ]);
+        $cache->method('isFailOpen')->willReturn(false);
+        $cache->method('hasPayloadIntegrity')->willReturn(true);
+        $cache->method('isAuthoritative')->willReturn(true);
+        $discoveries = 0;
+        $cache->expects($this->exactly(2))->method('atomic')->willReturnCallback(
+            static function () use ($request, $atomic, &$discoveries): AtomicCacheInterface {
+                if (++$discoveries === 2) {
+                    $request->cancel(CancellationReason::HOST_CANCELLED);
+                }
+
+                return $atomic;
+            },
+        );
+        $otp = new GenericOtp($cache, str_repeat('k', 32));
+
+        expect(fn () => $otp->delete('fixture', $execution))->toThrow(CancelledException::class);
+    }
+
+    /**
+     * @throws \Infocyph\Runwire\Exception\CancelledException
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
+     * @throws \Psr\SimpleCache\InvalidArgumentException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    #[TestDox('cancellation during lock refresh prevents the write and releases the lock')]
+    public function testCancellationDuringLockRefreshPreventsWrite(): void
+    {
+        $runtime = RuntimeContext::standalone();
+        $request = RequestContext::create($runtime);
+        $execution = new RunwireExecutionContext($runtime, $request);
+        $handle = new LockHandle('fixture-lock', 'owner-token', leaseSeconds: 30.0);
+
+        $locks = $this->createMock(LockProviderInterface::class);
+        $locks->expects($this->once())->method('acquire')->willReturn($handle);
+        $locks->expects($this->once())->method('refresh')->with($handle, 30.0)->willReturnCallback(
+            static function () use ($request): bool {
+                $request->cancel(CancellationReason::HOST_CANCELLED);
+
+                return true;
+            },
+        );
+        $locks->expects($this->once())->method('release')->with($handle);
+
+        $cache = $this->createMock(AuthenticationStateCacheInterface::class);
+        $cache->method('isFailOpen')->willReturn(false);
+        $cache->method('hasPayloadIntegrity')->willReturn(true);
+        $cache->method('isAuthoritative')->willReturn(true);
+        $cache->method('authenticationStateLock')->willReturn($locks);
+        $cache->expects($this->never())->method('set');
+
+        $otp = new GenericOtp($cache, str_repeat('k', 32));
+
+        expect(fn () => $otp->generate('fixture', $execution))->toThrow(CancelledException::class);
+    }
+
+    /**
+     * @throws \Infocyph\Runwire\Exception\CancelledException
+     * @throws \InvalidArgumentException
+     * @throws \LogicException
      * @throws \Psr\SimpleCache\InvalidArgumentException
      * @throws \RuntimeException
      * @throws \Throwable
